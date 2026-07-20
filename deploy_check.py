@@ -27,6 +27,7 @@ import argparse
 import ctypes
 import datetime
 import fnmatch
+import html
 import json
 import os
 import sys
@@ -113,6 +114,37 @@ def get_windows_file_version(path):
         return None
 
 
+def list_directory(path):
+    """Return a sorted list of {name, modified_date, size} for files directly
+    inside path, or None if path doesn't exist / can't be listed."""
+    try:
+        if not path or not os.path.isdir(path):
+            return None
+        items = []
+        for name in os.listdir(path):
+            full = os.path.join(path, name)
+            if os.path.isfile(full):
+                items.append({
+                    "name": name,
+                    "modified_date": datetime.datetime.fromtimestamp(os.path.getmtime(full)),
+                    "size": os.path.getsize(full),
+                })
+        items.sort(key=lambda f: f["name"].lower())
+        return items
+    except Exception:
+        return None
+
+
+def fmt_size(n):
+    if n is None:
+        return ""
+    size = float(n)
+    for unit in ["B", "KB", "MB", "GB"]:
+        if size < 1024 or unit == "GB":
+            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1024
+
+
 def get_text_file_version(path, regex):
     import re
     try:
@@ -158,10 +190,16 @@ def run_check(server_base, check):
         "expected_version": check.get("expected_version"),
         "version_status": None,
         "file_count": None,
+        "dir_listing": None,
+        "dir_listing_path": None,
         "error": None,
     }
 
     try:
+        listing_dir = full_path if ctype == "folder_latest" else os.path.dirname(full_path)
+        result["dir_listing_path"] = listing_dir
+        result["dir_listing"] = list_directory(listing_dir)
+
         if ctype == "folder_latest":
             exists = os.path.isdir(full_path)
             result["exists"] = exists
@@ -265,6 +303,23 @@ def status_badge(status):
     return f'<span style="background:{color};color:#fff;padding:2px 8px;border-radius:10px;font-size:12px;font-weight:600;">{status}</span>'
 
 
+def render_file_listing(c):
+    listing = c["dir_listing"]
+    if listing is None:
+        return f'<span style="color:#999;">n/a</span>'
+    if not listing:
+        return f'<span style="color:#999;">empty</span>'
+    items = "".join(
+        f'<li><span class="mono">{html.escape(f["name"])}</span> '
+        f'<span style="color:#888;">— {fmt_dt(f["modified_date"])}, {fmt_size(f["size"])}</span></li>'
+        for f in listing
+    )
+    return (
+        f'<details><summary>Show {len(listing)} file(s)</summary>'
+        f'<ul style="margin:6px 0 0 0;padding-left:18px;">{items}</ul></details>'
+    )
+
+
 def build_html_report(run_time, server_results):
     total_checks = sum(len(s["checks"]) for s in server_results)
     total_fail = sum(1 for s in server_results for c in s["checks"] if c["overall_status"] == "FAIL")
@@ -285,6 +340,9 @@ th, td {{ padding:8px 12px; border-bottom:1px solid #eee; text-align:left; verti
 th {{ background:#fafafa; color:#444; font-weight:600; }}
 .unreachable {{ padding:16px; color:#c0392b; font-weight:600; }}
 .mono {{ font-family: Consolas, monospace; font-size:12px; color:#555; }}
+details summary {{ cursor:pointer; color:#2a5db0; font-size:12px; }}
+details ul {{ list-style:none; font-size:12px; }}
+details li {{ padding:2px 0; }}
 </style></head><body>
 <h1>Deployment Check Report</h1>
 <div class="summary">Run at {run_time} &nbsp;|&nbsp; {len(server_results)} server(s) &nbsp;|&nbsp; {total_checks} check(s) &nbsp;|&nbsp; {total_fail} failure(s) &nbsp;|&nbsp; {unreachable} unreachable server(s)</div>
@@ -299,7 +357,7 @@ th {{ background:#fafafa; color:#444; font-weight:600; }}
         parts.append("""<table><tr>
 <th>Check</th><th>Path</th><th>Exists</th>
 <th>Modified Date</th><th>Expected (after)</th>
-<th>Version</th><th>Expected Version</th><th>Status</th>
+<th>Version</th><th>Expected Version</th><th>Status</th><th>Files</th>
 </tr>""")
         for c in s["checks"]:
             parts.append("<tr>")
@@ -312,8 +370,9 @@ th {{ background:#fafafa; color:#444; font-weight:600; }}
             parts.append(f'<td>{c["version"] or "-"}</td>')
             parts.append(f'<td>{c["expected_version"] or "<em>not set</em>"}</td>')
             parts.append(f'<td>{status_badge(c["overall_status"])}</td>')
+            parts.append(f'<td>{render_file_listing(c)}</td>')
             if c["error"]:
-                parts.append(f'</tr><tr><td colspan="8" style="color:#c0392b;">Error: {c["error"]}</td>')
+                parts.append(f'</tr><tr><td colspan="9" style="color:#c0392b;">Error: {c["error"]}</td>')
             parts.append("</tr>")
         parts.append("</table></div>")
 
