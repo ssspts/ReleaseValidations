@@ -1,0 +1,70 @@
+{
+  "output_dir": "reports",
+  "servers": [
+    {
+      "name": "PROD-APP01",
+      "unc_base": "\\\\PROD-APP01\\C$\\Deployments",
+      "checks": [
+        {
+          "label": "Main App Executable",
+          "path": "Apps\\MyApp\\MyApp.exe",
+          "type": "file",
+          "check_exists": true,
+          "check_modified_date": true,
+          "expected_modified_after": "2026-07-20 00:00",
+          "check_version": true,
+          "version_method": "file_version",
+          "expected_version": "2.4.1.0"
+        },
+        {
+          "label": "App version.txt (no expected value set = report only, no pass/fail)",
+          "path": "Apps\\MyApp\\version.txt",
+          "type": "file",
+          "check_exists": true,
+          "check_version": true,
+          "version_method": "text_file",
+          "version_regex": "Version:\\s*([\\d.]+)"
+        },
+        {
+          "label": "Config folder present",
+          "path": "Apps\\MyApp\\Config",
+          "type": "folder_latest",
+          "check_exists": true
+        },
+        {
+          "label": "Logs - latest log file today",
+          "path": "Logs",
+          "type": "folder_latest",
+          "file_pattern": "*.log",
+          "check_modified_date": true,
+          "expected_modified_after": "2026-07-20 00:00"
+        }
+      ]
+    },
+    {
+      "name": "PROD-APP02",
+      "unc_base": "\\\\PROD-APP02\\C$\\Deployments",
+      "checks": [
+        {
+          "label": "Main App Executable",
+          "path": "Apps\\MyApp\\MyApp.exe",
+          "type": "file",
+          "check_exists": true,
+          "check_modified_date": true,
+          "expected_modified_after": "2026-07-20 00:00",
+          "check_version": true,
+          "version_method": "file_version",
+          "expected_version": "2.4.1.0"
+        },
+        {
+          "label": "Logs - latest log file today",
+          "path": "Logs",
+          "type": "folder_latest",
+          "file_pattern": "*.log",
+          "check_modified_date": true,
+          "expected_modified_after": "2026-07-20 00:00"
+        }
+      ]
+    }
+  ]
+}
