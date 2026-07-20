@@ -115,21 +115,25 @@ def get_windows_file_version(path):
 
 
 def list_directory(path):
-    """Return a sorted list of {name, modified_date, size} for files directly
-    inside path, or None if path doesn't exist / can't be listed."""
+    """Return a sorted list of {name, modified_date, size, is_dir} for
+    entries directly inside path (files and subfolders), or None if path
+    doesn't exist / can't be listed. Subfolders get size=None."""
     try:
         if not path or not os.path.isdir(path):
             return None
         items = []
         for name in os.listdir(path):
             full = os.path.join(path, name)
-            if os.path.isfile(full):
-                items.append({
-                    "name": name,
-                    "modified_date": datetime.datetime.fromtimestamp(os.path.getmtime(full)),
-                    "size": os.path.getsize(full),
-                })
-        items.sort(key=lambda f: f["name"].lower())
+            is_dir = os.path.isdir(full)
+            if not is_dir and not os.path.isfile(full):
+                continue  # skip anything that's neither (broken links, etc.)
+            items.append({
+                "name": name,
+                "modified_date": datetime.datetime.fromtimestamp(os.path.getmtime(full)),
+                "size": None if is_dir else os.path.getsize(full),
+                "is_dir": is_dir,
+            })
+        items.sort(key=lambda f: (not f["is_dir"], f["name"].lower()))
         return items
     except Exception:
         return None
@@ -303,19 +307,24 @@ def status_badge(status):
     return f'<span style="background:{color};color:#fff;padding:2px 8px;border-radius:10px;font-size:12px;font-weight:600;">{status}</span>'
 
 
+def render_listing_item(f):
+    prefix = "[dir] " if f["is_dir"] else ""
+    detail = fmt_dt(f["modified_date"]) if f["is_dir"] else f'{fmt_dt(f["modified_date"])}, {fmt_size(f["size"])}'
+    return (
+        f'<li>{prefix}<span class="mono">{html.escape(f["name"])}</span> '
+        f'<span style="color:#888;">— {detail}</span></li>'
+    )
+
+
 def render_file_listing(c):
     listing = c["dir_listing"]
     if listing is None:
         return f'<span style="color:#999;">n/a</span>'
     if not listing:
         return f'<span style="color:#999;">empty</span>'
-    items = "".join(
-        f'<li><span class="mono">{html.escape(f["name"])}</span> '
-        f'<span style="color:#888;">— {fmt_dt(f["modified_date"])}, {fmt_size(f["size"])}</span></li>'
-        for f in listing
-    )
+    items = "".join(render_listing_item(f) for f in listing)
     return (
-        f'<details><summary>Show {len(listing)} file(s)</summary>'
+        f'<details><summary>Show {len(listing)} item(s)</summary>'
         f'<ul style="margin:6px 0 0 0;padding-left:18px;">{items}</ul></details>'
     )
 
