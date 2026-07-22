@@ -2,91 +2,152 @@
 
 Verifies a deployment across multiple servers by reading UNC paths
 (`\\servername\...`) directly — the same access you use manually via
-Windows Run. Checks files/folders under any path you list (e.g. `Apps`,
-`Logs`), reports existence, last-modified date, and version, and produces
-an HTML report.
+Windows Run. Checks files/folders/logs under any path you list, reports
+existence, last-modified date, version, and (for logs) content, and
+produces one combined HTML report.
 
 **Must run on Windows** (or any machine with the shares mapped/reachable),
 because `\\servername` UNC paths only resolve there. Requires Python 3.8+
 — no extra packages to install.
 
-## 1. Set up your config
+## Config model — one JSON file per app
 
-Copy `config.example.json` to `config.json` and edit it:
+Each app (`AppA`, `AppB`, ...) gets its own config file, fully self
+contained — nothing is shared or referenced across app files, even if two
+apps happen to run a "same-named" service. See `examples/app_a.example.json`
+and `examples/app_b.example.json`.
 
-```json
-{
-  "name": "PROD-APP01",
-  "unc_base": "\\\\PROD-APP01\\C$\\Deployments",
-  "checks": [ ... ]
-}
+```
+app
+├── primary_servers   [{ name, unc_base }, ...]   any number
+├── backup_servers    [{ name, unc_base }, ...]   any number
+├── services
+│     <service name>: { checks: [ ... ] }         one entry per service
+└── overrides
+      <service name>:
+        <server name>: { checks: [...], field_overrides: [...] }
 ```
 
-- `servers`: one entry per server. `unc_base` is the root UNC path for that
-  server — the same one you'd type into Windows Run.
-- `checks`: one entry per file or folder you want to verify, evaluated
-  relative to `unc_base`.
+- Every check in a service's `checks` list is evaluated against **every**
+  server in `primary_servers` + `backup_servers` for that app.
+- `overrides` is for the exception, not the rule: a specific server that
+  needs one extra check (`checks`) or a different value on an existing
+  check (`field_overrides`, matched by the check's `id`).
+- Give every check a stable `id` — it's how `field_overrides` targets it.
 
 ### Check types
 
 | `type` | What it checks |
 |---|---|
 | `file` | A specific file — existence, modified date, version |
-| `folder_latest` | A folder — existence, and the most recently modified file inside it (use for `Logs`) |
+| `folder_latest` | A folder — existence, and the most recently modified file inside it |
+| `log` | A log file — resolved by name/pattern (supports dated filenames), existence, modified date, plus optional content-date and content-pattern checks |
 
-### Check fields
+### Common check fields (`file`, `folder_latest`, `log`)
 
 | Field | Meaning |
 |---|---|
+| `id` | Stable identifier, used by `overrides.field_overrides` |
 | `label` | Friendly name shown in the report |
-| `path` | Path relative to `unc_base`, e.g. `Apps\MyApp\MyApp.exe` |
+| `path` | Path relative to `unc_base` (file's path, or the folder for `folder_latest`/`log`) |
 | `check_exists` | Fail if missing (default true) |
 | `check_modified_date` | Report the modified date |
-| `expected_modified_after` | **Optional.** If set, flags FAIL when the actual modified date is earlier. Leave out to just report the date with no pass/fail. |
+| `expected_modified_after` | **Optional.** Flags FAIL when the actual modified date is earlier. Supports relative-date tokens (below). Leave out to just report the date. |
+
+### `file`-only fields
+
+| Field | Meaning |
+|---|---|
 | `check_version` | Report a version value |
-| `version_method` | `file_version` (reads the Windows version resource of an .exe/.dll) or `text_file` (regex-extracts a version string from a text file) |
-| `version_regex` | Regex for `text_file` method, first capture group is used. Default: `([\d]+\.[\d]+\.[\d]+)` |
-| `expected_version` | **Optional.** If set, flags FAIL on mismatch. Leave out to just report the version found. |
-| `file_pattern` | For `folder_latest`, glob pattern for files to consider (default `*`, use `*.log` for logs) |
+| `version_method` | `file_version` (Windows VERSIONINFO resource on an .exe/.dll) or `text_file` (regex-extracts from a text file) |
+| `version_regex` | Regex for `text_file`, first capture group used. Default: `([\d]+\.[\d]+\.[\d]+)` |
+| `expected_version` | **Optional.** Flags FAIL on mismatch. Leave out to just report. |
 
-**Validation is optional per field, by design:** any `expected_*` field
-you omit is simply reported (marked INFO), not validated. Fill in only the
-fields you actually want enforced.
+### `folder_latest`-only fields
 
-## 2. Run it
+| Field | Meaning |
+|---|---|
+| `file_pattern` | Glob pattern for files to consider (default `*`, e.g. `*.log`) |
+
+### `log`-only fields
+
+| Field | Meaning |
+|---|---|
+| `filename_pattern` | Exact filename or glob, resolved after token substitution. `"Auth_{date:%Y%m%d}.log"` requires that exact dated file; `"*.log"` picks the most recently modified match, like `folder_latest` |
+| `check_content_date` | Scan the file's content (not just its mtime) for the latest timestamp actually printed in it |
+| `content_date_regex` | Regex whose first capture group is a date, applied per line |
+| `content_date_format` | `strptime` format for that capture group, e.g. `%Y-%m-%d` |
+| `expected_content_date_after` | **Optional.** FAIL if the latest content date found is earlier. Supports relative-date tokens |
+| `content_scan` | `tail` (default — only the last `content_scan_lines` lines, for large logs) or `full` |
+| `content_scan_lines` | Line count for `tail` scan (default 500) |
+| `check_content_match` | Validate specific text/patterns appear (or don't) in the log |
+| `content_must_contain` | List of regexes/strings — FAIL if any is missing |
+| `content_must_not_contain` | List of regexes/strings — FAIL if any is found (e.g. `FATAL`, `ERROR`) |
+| `content_match_scope` | `full` (default, scans whatever `content_scan` read) or `since_expected_date` (only lines whose extracted date is ≥ `expected_content_date_after`) |
+
+Plain phrases in `content_must_contain`/`content_must_not_contain` work as-is
+(they're matched with `re.search`); escape any regex metacharacters if you
+need a literal match.
+
+### Relative-date tokens
+
+Since checks run repeatedly (e.g. daily), dates don't need hand-editing:
+
+| Token | Resolves to |
+|---|---|
+| `{today}` | Run date, `YYYY-MM-DD` |
+| `{today-1}` | Run date minus 1 day (use `+N`/`-N` for other offsets) |
+| `{now}` | Run timestamp, `YYYY-MM-DD HH:MM:SS` |
+| `{date:FMT}` | Run date formatted with a `strftime` pattern, e.g. `{date:%Y%m%d}` → `20260722` |
+| `{date-1:FMT}` | Same, offset by N days |
+
+Usable in `expected_modified_after`, `expected_content_date_after`,
+`filename_pattern`, and the `content_must_contain`/`content_must_not_contain`
+entries.
+
+**Validation is optional per field, by design:** any `expected_*` field you
+omit is reported only (INFO), not validated. Fill in only what you want
+enforced.
+
+## Running it
 
 ```
-python deploy_check.py --config config.json --open
+python deploy_check.py --config examples/app_a.example.json --open
+```
+
+Multiple apps in one run (one combined report, grouped by app):
+
+```
+python deploy_check.py --config apps/AppA.json apps/AppB.json --open
 ```
 
 - Prints pass/fail per check to the console as it runs.
-- Writes a timestamped HTML report to `reports/` (configurable via
-  `output_dir`).
+- Writes a timestamped HTML report to `reports/` (or `output_dir` in the
+  first config that sets it, or `--output-dir` to override).
 - `--open` opens the report in your browser automatically.
 - Exit code is non-zero if anything failed or a server was unreachable —
-  useful if you want to wire this into a CI/CD pipeline later.
+  useful for wiring into a CI/CD pipeline.
 
-## 3. Reading the report
+## Reading the report
 
-Each server gets its own section. Unreachable servers (share not
-accessible from this machine) are called out clearly instead of showing a
-table. Each check row shows: exists, modified date, expected date (if
-you set one), version, expected version (if you set one), and an overall
-status badge:
+Grouped as App → Server (with a PRIMARY/BACKUP badge) → table of checks,
+each row labeled with the service it belongs to. Unreachable servers are
+called out clearly instead of showing a table. Status badges:
 
 - **PASS** — matched the expected value you provided
-- **FAIL** — missing, or didn't match the expected value
-- **INFO** — value found and reported, but no expected value was set (not validated)
-- **SKIP** — nothing to check (e.g. file doesn't exist so version/date can't be read)
+- **FAIL** — missing, didn't match, or a required content pattern
+  was absent/present when it shouldn't be
+- **INFO** — value found and reported, but no expected value was set
+- **SKIP** — nothing to check (e.g. file doesn't exist so version/date
+  can't be read)
 
 ## Notes / limitations
 
 - `file_version` only works for Windows PE files (.exe, .dll) that embed a
-  VERSIONINFO resource. For anything else (a JAR, a plain script, a
-  deployment manifest), use `version_method: "text_file"` with a regex
-  matching whatever version string appears in a companion file.
-- Add as many servers and checks as you want — the config and report both
-  scale to any number of servers.
-- To add a new kind of check later (checksum, file count threshold, etc.)
-  extend `run_check()` in `deploy_check.py`; the report/status plumbing
-  already supports arbitrary PASS/FAIL/INFO fields.
+  VERSIONINFO resource. For anything else, use `version_method: "text_file"`
+  with a regex.
+- Add as many servers, services, and checks as you want — nothing is
+  hardcoded to a specific count.
+- To add a new kind of check later, extend `run_check()`'s dispatch in
+  `deploy_check.py`; the result/report plumbing already supports arbitrary
+  PASS/FAIL/INFO/SKIP fields.

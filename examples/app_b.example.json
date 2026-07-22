@@ -1,0 +1,51 @@
+{
+  "app": "AppB",
+  "output_dir": "reports",
+
+  "primary_servers": [
+    { "name": "APP-SRV-03", "unc_base": "\\\\APP-SRV-03\\C$\\Deployments" }
+  ],
+  "backup_servers": [
+    { "name": "APP-SRV-03-BKP", "unc_base": "\\\\APP-SRV-03-BKP\\C$\\Deployments" }
+  ],
+
+  "services": {
+    "BillingService": {
+      "checks": [
+        {
+          "id": "billing_exe",
+          "label": "Billing executable",
+          "path": "Apps\\Billing\\Billing.exe",
+          "type": "file",
+          "check_exists": true,
+          "check_modified_date": true,
+          "expected_modified_after": "{today} 00:00"
+        }
+      ]
+    },
+
+    "SharedLoggingAgent": {
+      "checks": [
+        {
+          "id": "agent_exe",
+          "label": "Logging agent executable",
+          "path": "D:\\Agents\\Logging\\agent.exe",
+          "type": "file",
+          "check_exists": true
+        },
+        {
+          "id": "agent_log",
+          "label": "Logging agent log — freshness only",
+          "path": "D:\\Agents\\Logging\\Logs",
+          "type": "log",
+          "filename_pattern": "*.log",
+          "check_exists": true,
+          "check_modified_date": true,
+          "expected_modified_after": "{today-1} 00:00"
+        }
+      ]
+    }
+  },
+
+  "overrides": {}
+}

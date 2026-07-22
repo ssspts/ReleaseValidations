@@ -1,0 +1,103 @@
+{
+  "app": "AppA",
+  "output_dir": "reports",
+
+  "primary_servers": [
+    { "name": "APP-SRV-01", "unc_base": "\\\\APP-SRV-01\\C$\\Deployments" },
+    { "name": "APP-SRV-02", "unc_base": "\\\\APP-SRV-02\\C$\\Deployments" }
+  ],
+  "backup_servers": [
+    { "name": "APP-SRV-01-BKP", "unc_base": "\\\\APP-SRV-01-BKP\\C$\\Deployments" },
+    { "name": "APP-SRV-02-BKP", "unc_base": "\\\\APP-SRV-02-BKP\\C$\\Deployments" }
+  ],
+
+  "services": {
+    "AuthService": {
+      "checks": [
+        {
+          "id": "auth_exe",
+          "label": "Auth executable",
+          "path": "Apps\\Auth\\Auth.exe",
+          "type": "file",
+          "check_exists": true,
+          "check_modified_date": true,
+          "expected_modified_after": "{today} 00:00",
+          "check_version": true,
+          "version_method": "file_version",
+          "expected_version": "3.1.0.0"
+        },
+        {
+          "id": "auth_config_folder",
+          "label": "Config folder present",
+          "path": "Apps\\Auth\\Config",
+          "type": "folder_latest",
+          "check_exists": true
+        },
+        {
+          "id": "auth_log",
+          "label": "Auth daily log — file, freshness, and startup content",
+          "path": "Logs",
+          "type": "log",
+          "filename_pattern": "Auth_{date:%Y%m%d}.log",
+          "check_exists": true,
+          "check_modified_date": true,
+          "expected_modified_after": "{today} 00:00",
+
+          "check_content_date": true,
+          "content_date_regex": "^\\[(\\d{4}-\\d{2}-\\d{2})",
+          "content_date_format": "%Y-%m-%d",
+          "expected_content_date_after": "{today}",
+
+          "check_content_match": true,
+          "content_match_scope": "since_expected_date",
+          "content_must_contain": ["Service started successfully"],
+          "content_must_not_contain": ["FATAL", "ERROR: startup failed"]
+        }
+      ]
+    },
+
+    "SharedLoggingAgent": {
+      "checks": [
+        {
+          "id": "agent_exe",
+          "label": "Logging agent executable",
+          "path": "Agents\\Logging\\agent.exe",
+          "type": "file",
+          "check_exists": true,
+          "check_version": true,
+          "version_method": "text_file",
+          "version_regex": "Version:\\s*([\\d.]+)"
+        },
+        {
+          "id": "agent_log",
+          "label": "Logging agent log — freshness only",
+          "path": "Agents\\Logging\\Logs",
+          "type": "log",
+          "filename_pattern": "*.log",
+          "check_exists": true,
+          "check_modified_date": true,
+          "expected_modified_after": "{today-1} 00:00"
+        }
+      ]
+    }
+  },
+
+  "overrides": {
+    "AuthService": {
+      "APP-SRV-02": {
+        "checks": [
+          {
+            "id": "auth_license",
+            "label": "License file (only required on APP-SRV-02)",
+            "path": "Apps\\Auth\\license.lic",
+            "type": "file",
+            "check_exists": true
+          }
+        ],
+        "field_overrides": [
+          { "id": "auth_exe", "expected_version": "3.1.1.0" }
+        ]
+      }
+    }
+  }
+}
