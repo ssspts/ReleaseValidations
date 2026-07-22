@@ -187,6 +187,20 @@ def get_text_file_version(path, regex):
         return None
 
 
+def safe_join(base, *parts):
+    """Join a UNC base with relative path parts.
+
+    Plain os.path.join on Windows silently drops everything past the drive
+    (e.g. \\SERVER\\C$) when a later part starts with a backslash/slash,
+    treating it as "rooted" — so a stray leading slash in a config value
+    quietly truncates unc_base instead of erroring. Stripping any leading
+    slash from each part before joining avoids that trap.
+    """
+    base = str(base).strip().rstrip("\\/")
+    cleaned = [str(p).strip().lstrip("\\/") for p in parts if p]
+    return os.path.join(base, *cleaned) if cleaned else base
+
+
 def find_matching_file(folder, resolved_pattern):
     """Resolve a (token-substituted) filename pattern to a single file.
 
@@ -198,7 +212,7 @@ def find_matching_file(folder, resolved_pattern):
         return None
     has_wildcard = any(c in resolved_pattern for c in "*?[")
     if not has_wildcard:
-        candidate = os.path.join(folder, resolved_pattern)
+        candidate = safe_join(folder, resolved_pattern)
         return candidate if os.path.isfile(candidate) else None
     candidates = [
         f for f in os.listdir(folder)
@@ -267,6 +281,7 @@ def new_result(check, ctype):
         "id": check.get("id"),
         "label": check.get("label", check.get("id", check.get("path", "unnamed check"))),
         "path": check.get("path"),
+        "full_path": None,
         "type": ctype,
         "exists": None,
         "exists_status": "SKIP",
@@ -318,7 +333,8 @@ def apply_version_check(result, check):
 def run_file_check(server_base, check, run_time):
     result = new_result(check, "file")
     rel_path = check["path"]
-    full_path = os.path.join(server_base, rel_path)
+    full_path = safe_join(server_base, rel_path)
+    result["full_path"] = full_path
     exists = False
     try:
         listing_dir = os.path.dirname(full_path)
@@ -356,7 +372,8 @@ def run_file_check(server_base, check, run_time):
 def run_folder_latest_check(server_base, check, run_time):
     result = new_result(check, "folder_latest")
     rel_path = check["path"]
-    full_path = os.path.join(server_base, rel_path)
+    full_path = safe_join(server_base, rel_path)
+    result["full_path"] = full_path
     exists = False
     try:
         result["dir_listing_path"] = full_path
@@ -396,7 +413,8 @@ def run_log_check(server_base, check, run_time):
     check, plus optional content-date and content-pattern validation."""
     result = new_result(check, "log")
     rel_folder = check["path"]
-    folder = os.path.join(server_base, rel_folder)
+    folder = safe_join(server_base, rel_folder)
+    result["full_path"] = folder
     resolved_pattern = resolve_tokens(check.get("filename_pattern", "*"), run_time)
     result["filename_pattern"] = resolved_pattern
     exists = False
@@ -489,9 +507,9 @@ def run_check(server_base, check, run_time):
 def build_server_list(app_config):
     servers = []
     for s in app_config.get("primary_servers", []):
-        servers.append({"name": s["name"], "unc_base": s["unc_base"], "role": "primary"})
+        servers.append({"name": s["name"].strip(), "unc_base": s["unc_base"].strip(), "role": "primary"})
     for s in app_config.get("backup_servers", []):
-        servers.append({"name": s["name"], "unc_base": s["unc_base"], "role": "backup"})
+        servers.append({"name": s["name"].strip(), "unc_base": s["unc_base"].strip(), "role": "backup"})
     return servers
 
 
@@ -680,7 +698,10 @@ details li {{ padding:2px 0; }}
                 parts.append(f'<td>{html.escape(c.get("service", ""))}</td>')
                 parts.append(f'<td>{html.escape(c["label"])}</td>')
                 shown_path = c.get("filename_pattern") or c.get("path") or "-"
-                parts.append(f'<td class="mono">{html.escape(str(shown_path))}</td>')
+                path_cell = html.escape(str(shown_path))
+                if c.get("full_path"):
+                    path_cell += f'<br><span style="color:#888;">→ {html.escape(c["full_path"])}</span>'
+                parts.append(f'<td class="mono">{path_cell}</td>')
                 exists_txt = "Yes" if c["exists"] else ("No" if c["exists"] is False else "-")
                 if c.get("matched_filename"):
                     exists_txt += f' <span class="mono" style="color:#888;">({html.escape(c["matched_filename"])})</span>'
